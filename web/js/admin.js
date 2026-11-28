@@ -4,6 +4,8 @@ import { store, subjectById, subjectName } from "./store.js";
 import { t, getLang, setLang as persistLang, applyI18n } from "./i18n.js";
 import { bindThemeButton, refreshThemeButtons } from "./theme.js";
 import { createTagBarEditor } from "./tagbar.js";
+import { attachScrollButtons } from "./scrollbtn.js";
+import { bindScreenButton, applyScreen, getScreen, refreshScreenButtons } from "./screen.js";
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -95,6 +97,7 @@ async function enterApp() {
   renderSubjectSelect();
   renderAiBadge();
   applyI18n();
+  loadAiStatus();
   await Promise.all([loadEvents(), loadPosts()]);
 }
 
@@ -139,6 +142,7 @@ $("#langBtn").addEventListener("click", async () => {
   renderSubjectSelect();
   renderAiBadge();
   refreshThemeButtons();
+  refreshScreenButtons();
   if (state.editing) openEventForm(state.editing);
   if (state.editingPost) openPostForm(state.editingPost);
   refreshOpenFormLocale();
@@ -146,6 +150,13 @@ $("#langBtn").addEventListener("click", async () => {
 
 bindThemeButton($("#themeBtn"));
 bindThemeButton($("#loginThemeBtn"));
+bindScreenButton($("#screenBtn"));
+applyScreen(getScreen());
+
+// 整页和两个弹窗都能滚，各挂一对上下按钮
+attachScrollButtons(document.documentElement, { window: true });
+attachScrollButtons($("#eventOverlay .body"));
+attachScrollButtons($("#postOverlay .body"));
 
 /** 表单开着的时候切语言：把动态生成的词条重画一遍，但不动用户填的值 */
 function refreshOpenFormLocale() {
@@ -784,6 +795,28 @@ async function loadSettings() {
   state.wolfAvatarId = s.wolf_avatar_id ? Number(s.wolf_avatar_id) : null;
   renderAvatarPreview();
   refreshAiHints();
+  loadAiStatus();
+}
+
+/**
+ * AI 现在能不能用、为什么不能用 —— 老师一眼就能看出来，
+ * 不用猜「为什么关掉教师端小狼就不说话了」。
+ */
+async function loadAiStatus() {
+  const el = $("#setAiStatus");
+  if (!el) return;
+  try {
+    const st = await api.aiStatus();
+    store.aiAvailable = !!st.ok;
+    renderAiBadge();
+    if (st.ok) {
+      el.textContent = `${t("ai_status_ok")}：${st.provider} · ${st.model}`;
+      el.className = "hint ai-status-line ok";
+    } else {
+      el.textContent = `${t("ai_offline")}：${t("ai_status_" + (st.reason || "unreachable"))}`;
+      el.className = "hint ai-status-line bad";
+    }
+  } catch (_) { /* 拿不到就算了 */ }
 }
 
 // ---------------------------------------------------------------- 小狼头像
@@ -872,7 +905,13 @@ $("#testAiBtn").addEventListener("click", async () => {
       $("#setApiKey").value = "";
     }
     const res = await api.testAi();
-    out.textContent = res.ok ? t("settings_test_ok") : `${t("settings_test_fail")}：${res.error}`;
+    if (res.ok) {
+      out.textContent = t("settings_test_ok");
+    } else {
+      const why = res.reason ? t("ai_status_" + res.reason) : "";
+      out.textContent = `${t("settings_test_fail")}：${res.error}${why ? " · " + why : ""}`;
+    }
+    loadAiStatus();
   } catch (err) {
     out.textContent = `${t("settings_test_fail")}：${err.message}`;
   } finally {

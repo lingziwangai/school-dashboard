@@ -83,5 +83,6 @@ export const api = {
     request("/api/settings", { method: "PUT", body: JSON.stringify(payload) }),
 
   aiHealth: () => request("/api/ai/health"),
+  aiStatus: () => request("/api/ai/status"),
   testAi: () => request("/api/ai/test", { method: "POST" }),
 };

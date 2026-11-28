@@ -75,9 +75,54 @@
   --radius: 14px;
   --radius-sm: 9px;
 
+  /* 屏幕尺寸预设（手机 / 十寸 / 电脑）：下面按档位覆盖这几个值 */
+  --ui-font: 15px;
+  --ui-gap: 16px;
+  --ui-pad: 14px;
+  --ui-cell: 62px;
+  --ui-side: 400px;
+  --ui-title: 25px;
+  --ui-sub: 20px;
+  --ui-chip: 11.5px;
+
   --font: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system,
     BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", sans-serif;
   --font-serif: "Songti SC", "STSong", Georgia, "Times New Roman", serif;
+}
+
+/* ---- 屏幕尺寸预设 ----
+   phone   手机：字小、格子小，上下堆叠
+   tablet  十寸机器人屏：默认这一档
+   desktop 电脑：字大、格子大，信息铺得开 */
+html[data-screen="phone"] {
+  --ui-font: 13px;
+  --ui-gap: 9px;
+  --ui-pad: 9px;
+  --ui-cell: 46px;
+  --ui-side: 100%;
+  --ui-title: 19px;
+  --ui-sub: 16px;
+  --ui-chip: 10px;
+}
+html[data-screen="tablet"] {
+  --ui-font: 15px;
+  --ui-gap: 16px;
+  --ui-pad: 14px;
+  --ui-cell: 62px;
+  --ui-side: 400px;
+  --ui-title: 25px;
+  --ui-sub: 20px;
+  --ui-chip: 11.5px;
+}
+html[data-screen="desktop"] {
+  --ui-font: 17px;
+  --ui-gap: 22px;
+  --ui-pad: 18px;
+  --ui-cell: 72px;
+  --ui-side: 460px;
+  --ui-title: 30px;
+  --ui-sub: 24px;
+  --ui-chip: 12.5px;
 }
 
 /* 白天模式：纸白泛蓝，红色和蓝色都收得更柔和 */
@@ -490,3 +535,76 @@ label { display: block; font-size: 13px; color: var(--text-2); margin-bottom: 6p
   0%, 100% { transform: translate(158px, 26px); }
   50%      { transform: translate(158px, 20px); }
 }
+
+/* ==========================================================================
+   上下滚动按钮
+   按钮挂在 body 上，用 fixed 定位跟着容器走，所以任何能滚的地方都能挂。
+   ========================================================================== */
+.scroll-btns {
+  position: fixed;
+  top: 50%;
+  right: 12px;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 150;
+}
+.scroll-btns.off, .scroll-btns.gone { display: none; }
+
+.scroll-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  border: 1px solid var(--line);
+  color: var(--text-2);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.scroll-btn svg { width: 15px; height: 15px; display: block; }
+.scroll-btn:hover { color: var(--accent-text); border-color: var(--accent-dim); background: var(--surface-4); }
+.scroll-btn.off { display: none; }
+
+/* ==========================================================================
+   屏幕尺寸菜单
+   ========================================================================== */
+.screen-menu {
+  position: fixed;
+  z-index: 160;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 168px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+}
+.screen-menu.hidden { display: none; }
+
+.screen-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  text-align: left;
+  border-radius: var(--radius-sm);
+}
+.screen-item:hover { background: var(--surface-2); color: var(--text); }
+.screen-item.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-dim);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.screen-ico { display: inline-flex; flex: none; }
+.screen-ico svg { width: 17px; height: 17px; display: block; }
+

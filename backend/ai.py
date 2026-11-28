@@ -140,6 +140,50 @@ def ensure_ready() -> None:
         raise RuntimeError("还没配置 API Key")
 
 
+def is_cloud() -> bool:
+    """是不是跑在云服务器上（Render 会自动设 RENDER=true）。"""
+    return bool((os.environ.get("RENDER") or "").strip())
+
+
+def _host_of(url: str) -> str:
+    return url.split("//", 1)[-1].split("/", 1)[0].split("@")[-1].split(":")[0].lower()
+
+
+def _is_local(url: str) -> bool:
+    return _host_of(url) in ("127.0.0.1", "localhost", "0.0.0.0", "::1")
+
+
+def status() -> dict:
+    """AI 现在能不能用，以及为什么不能用 —— 给界面看的诊断结果。"""
+    p = provider()
+    base = base_url()
+    key = api_key()
+    ok = health()
+    reason = "ok"
+    hint = ""
+    if not ok:
+        if p != "ollama" and not key:
+            reason = "no_key"
+            hint = "还没填 API Key"
+        elif p == "ollama" and is_cloud() and _is_local(base):
+            reason = "local_ollama_on_cloud"
+            hint = ("云端服务器上跑不了本机的 Ollama，"
+                    "请把接口类型换成 MiniMax / Anthropic / OpenAI 兼容")
+        else:
+            reason = "unreachable"
+            hint = f"连不上 {base}"
+    return {
+        "ok": ok,
+        "reason": reason,
+        "hint": hint,
+        "provider": p,
+        "base_url": base,
+        "model": model_name(),
+        "key_source": key_source(),
+        "cloud": is_cloud(),
+    }
+
+
 def _openai_health(client: httpx.Client) -> bool:
     """OpenAI 兼容的连通性检测。
 
@@ -161,10 +205,12 @@ def _openai_health(client: httpx.Client) -> bool:
             json={
                 "model": model_name(),
                 "messages": [{"role": "user", "content": "hi"}],
-                "max_tokens": 1,
+                "max_tokens": 16,
             },
         )
-        return resp.status_code == 200
+        if resp.status_code in (401, 403, 404):
+            return False        # 密钥不对、或者地址不对
+        return True             # 服务端有回应，网络是通的（具体哪里不对，问一次就知道）
     except Exception:
         return False
 

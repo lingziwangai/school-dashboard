@@ -608,6 +608,12 @@ def api_ai_health():
     return {"available": ai_mod.health(), "model": ai_mod.model_name()}
 
 
+@app.get("/api/ai/status")
+def api_ai_status():
+    """AI 能不能用、为什么不能用。屏幕端和老师端都看这个。"""
+    return ai_mod.status()
+
+
 @app.post("/api/ai/test")
 def api_ai_test(_: None = Depends(require_auth)):
     """老师点「测试连接」：真发一句话过去，看能不能回。"""
@@ -623,9 +629,9 @@ def api_ai_test(_: None = Depends(require_auth)):
             404: "地址或模型名不对",
             429: "额度用完了，或者被限流",
         }.get(status, f"接口返回 {status}")
-        return {"ok": False, "error": hint}
+        return {"ok": False, "error": hint, "reason": ai_mod.status()["reason"]}
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:200]}
+        return {"ok": False, "error": str(exc)[:200], "reason": ai_mod.status()["reason"]}
 
 
 # ---------------------------------------------------------------- 登录
@@ -1095,7 +1101,10 @@ def api_ai_chat(request: Request, payload: dict):
     messages = payload.get("messages") or []
     if not messages:
         raise HTTPException(400, "没有消息")
-    answer = ai_mod.complete(messages)
+    try:
+        answer = ai_mod.complete(messages)
+    except Exception:
+        raise HTTPException(503, "ai_unavailable")
     return {"answer": answer}
 
 
@@ -1106,8 +1115,15 @@ async def api_ai_chat_stream(request: Request, payload: dict):
     messages = payload.get("messages") or []
     if not messages:
         raise HTTPException(400, "没有消息")
-    if not ai_mod.health():
-        return JSONResponse(status_code=503, content={"error": "ai_unavailable"})
+    # 只在「肯定用不了」的时候提前退回（没填密钥）。
+    # 连通性检测偶尔会误判，真问一次才知道行不行。
+    st = ai_mod.status()
+    if st["reason"] == "no_key":
+        return JSONResponse(status_code=503, content={
+            "error": "ai_unavailable",
+            "reason": st["reason"],
+            "hint": st["hint"],
+        })
 
     async def gen():
         try:
@@ -1115,7 +1131,7 @@ async def api_ai_chat_stream(request: Request, payload: dict):
                 yield f"data: {json.dumps({'token': token}, ensure_ascii=False)}\n\n"
             yield "data: [DONE]\n\n"
         except Exception as exc:  # 网络中断等
-            yield f"data: {json.dumps({'error': str(exc)}, ensure_ascii=False)}\n\n"
+            yield f"data: {json.dumps({'error': str(exc), 'reason': ai_mod.status()['reason']}, ensure_ascii=False)}\n\n"
             yield "data: [DONE]\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream",

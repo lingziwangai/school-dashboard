@@ -8,6 +8,8 @@ import { t, getLang, setLang as persistLang, applyI18n } from "./i18n.js";
 import { bindThemeButton, refreshThemeButtons } from "./theme.js";
 import { createWolf } from "./wolf.js";
 import { renderTagBar, renderTagBarLegend } from "./tagbar.js";
+import { attachScrollButtons } from "./scrollbtn.js";
+import { bindScreenButton, applyScreen, getScreen, refreshScreenButtons } from "./screen.js";
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -21,6 +23,7 @@ const state = {
   banner: null,        // 最近一次 /api/banner 的结果，resize 时重画用
   sideCollapsed: false,
   renderToken: 0,      // 异步渲染时用来判断是不是已经切到别的视图了
+  ai: { ok: false, reason: "unreachable" },   // AI 能不能用、为什么不能用
 };
 
 const wolf = createWolf($("#wolf"));
@@ -31,6 +34,18 @@ function applyWolfAvatar() {
 }
 
 // ---------------------------------------------------------------- 工具
+
+/**
+ * 给能滚的区域挂上下滚动按钮。
+ * 会重新画出来的容器（周视图、公告正文）每次画完再挂一次，
+ * 旧的会自己收掉。
+ */
+function bindScrollButtons() {
+  attachScrollButtons($("#aiLog"));
+  attachScrollButtons($("#calGrid"));
+  attachScrollButtons($("#dayPanelBody"));
+  attachScrollButtons($("#postBody"));
+}
 
 function toast(message, isError = false) {
   const el = $("#toast");
@@ -261,13 +276,17 @@ function renderAcademic() {
   wrap.querySelectorAll(".mini-day[data-date]").forEach((el) => {
     el.addEventListener("click", () => openDay(el.dataset.date));
   });
+  attachScrollButtons(wrap);
 }
 
 /** 换视图时把上一种视图留下的临时容器删掉。 */
 function clearExtraViews() {
-  document.querySelector(".week-grid")?.remove();
-  document.querySelector(".day-view")?.remove();
-  document.querySelector(".academic-grid")?.remove();
+  for (const sel of [".week-grid", ".day-view", ".academic-grid"]) {
+    const el = document.querySelector(sel);
+    if (!el) continue;
+    el._scrollBtns?.destroy?.();
+    el.remove();
+  }
 }
 
 /** 一周里周一的日期。 */
@@ -322,6 +341,7 @@ function renderWeek() {
   wrap.querySelectorAll(".week-col").forEach((col) => {
     col.addEventListener("click", () => openDay(col.dataset.date));
   });
+  attachScrollButtons(wrap);
 }
 
 /** 日视图：一天占满整屏。 */
@@ -367,6 +387,7 @@ async function renderDay() {
   body.innerHTML = html;
   $("#dayViewCount").textContent = `${cards.length} ${t("arrangements")}`;
   attachTagBars(body, cards);
+  attachScrollButtons(wrap);
 }
 
 function renderCalendar() {
@@ -652,6 +673,9 @@ function renderAnnGallery() {
   $("#annDots").innerHTML = list.map((a, i) =>
     `<i class="ann-dot${i === 0 ? " active" : ""}" data-index="${i}"></i>`).join("");
 
+  // 公告正文可能很长，给它挂一对上下滚动按钮
+  attachScrollButtons(track.querySelector(".ann-text"));
+
   const keep = annIndex;
   annIndex = 0;
   track.scrollLeft = 0;
@@ -720,13 +744,52 @@ function setAnnDrawer(open) {
 
 // ---------------------------------------------------------------- AI 对话
 
-function aiLog(message, role = "bot") {
+function aiLog(message, role = "bot", extraClass = "") {
   const el = document.createElement("div");
-  el.className = `msg ${role}`;
+  el.className = `msg ${role} ${extraClass}`.trim();
   el.innerHTML = message;
   $("#aiLog").appendChild(el);
   $("#aiLog").scrollTop = $("#aiLog").scrollHeight;
   return el;
+}
+
+// ---------------------------------------------------------------- AI 状态
+
+/** 把「AI 为什么不能用」说成一句话。 */
+function aiReasonText(reason) {
+  return t("ai_status_" + (reason || "unreachable"));
+}
+
+/** 刷新 AI 状态标签（能用就绿，不能用就红）。 */
+function paintAiStatus() {
+  const el = $("#aiStatus");
+  el.textContent = state.ai.ok ? t("ai_online") : t("ai_offline");
+  el.className = `ai-status ${state.ai.ok ? "online" : "offline"}`;
+  el.title = state.ai.ok ? "" : aiReasonText(state.ai.reason);
+}
+
+/**
+ * 每隔一会儿问一次服务器 AI 还能不能用。
+ * 老师改完设置，屏幕端自己就恢复，不用重启页面。
+ */
+async function pollAi() {
+  if (document.hidden) return;
+  try {
+    const st = await api.aiStatus();
+    const was = state.ai.ok;
+    state.ai = { ok: !!st.ok, reason: st.reason || "unreachable" };
+    store.aiAvailable = state.ai.ok;
+    paintAiStatus();
+    if (state.ai.ok && !was) {
+      // 刚接上：把之前那条「用不了」撤掉
+      $("#aiLog").querySelectorAll(".ai-note").forEach((el) => el.remove());
+      aiLog(t("ai_back_online"), "system");
+    } else if (!state.ai.ok && was) {
+      // 刚断掉：说清楚为什么
+      aiLog(`${t("ai_unavailable")}<br><span class="muted">${escapeHtml(aiReasonText(state.ai.reason))}</span>`,
+            "system", "ai-note");
+    }
+  } catch (_) { /* 断网就等下一轮 */ }
 }
 
 function renderQuick() {
@@ -755,15 +818,21 @@ async function sendChat(text) {
   setFace("thinking");
 
   let answer = "";
+  // 问太久没动静就自己收手，别让屏幕一直卡在「小狼正在想…」
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 90000);
   try {
     const res = await fetch("/api/ai/chat/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: state.chat }),
+      signal: ctrl.signal,
     });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      throw new Error(data.error || `HTTP ${res.status}`);
+      const err = new Error(data.error || `HTTP ${res.status}`);
+      err.reason = data.reason;
+      throw err;
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -786,7 +855,11 @@ async function sendChat(text) {
             bubble.innerHTML = renderAnswer(answer, '<span class="caret"></span>');
             $("#aiLog").scrollTop = $("#aiLog").scrollHeight;
           }
-          if (obj.error) throw new Error(obj.error);
+          if (obj.error) {
+            const e = new Error(obj.error);
+            e.reason = obj.reason;
+            throw e;
+          }
         } catch (err) {
           if (err instanceof SyntaxError) continue;
           throw err;
@@ -794,9 +867,16 @@ async function sendChat(text) {
       }
     }
   } catch (err) {
+    clearTimeout(timer);
     answer += `\n[${t("ai_unavailable")}]`;
+    const reason = err.reason || state.ai.reason;
+    if (reason && reason !== "unknown") {
+      answer += `\n${aiReasonText(reason)}`;
+    }
     setFace("alert");
+    pollAi();     // 顺便刷新一下状态，好知道到底为什么用不了
   }
+  clearTimeout(timer);
 
   bubble.innerHTML = renderAnswer(answer.trim());
   state.chat.push({ role: "assistant", content: answer.trim() });
@@ -921,6 +1001,9 @@ function tickClock() {
 // ---------------------------------------------------------------- 启动
 
 function bindUI() {
+  bindScreenButton($("#screenBtn"));
+  bindScrollButtons();
+
   $("#prevBtn").addEventListener("click", async () => {
     step(-1);
     await loadRange();
@@ -973,6 +1056,7 @@ function bindUI() {
     tickClock();
     $("#langBtn").textContent = next === "zh" ? "EN" : "中文";
     refreshThemeButtons();
+    refreshScreenButtons();
     updateNavLabels();
     applySchoolName();
     await loadRange();
@@ -1037,6 +1121,7 @@ function closeDay() {
 
 async function init() {
   applyI18n();
+  applyScreen(getScreen());
   renderWeekdays();
   renderQuick();
   updateNavLabels();
@@ -1053,13 +1138,19 @@ async function init() {
     store.aiAvailable = store.meta.ai_available;
     applySchoolName();
     applyWolfAvatar();
-    $("#aiStatus").textContent = store.aiAvailable
-      ? `${t("ai_online")}` : t("ai_offline");
-    $("#aiStatus").className = `ai-status ${store.aiAvailable ? "online" : "offline"}`;
+    paintAiStatus();
     $("#langBtn").textContent = store.lang === "zh" ? "EN" : "中文";
   } catch (_) {
     toast(t("network_error"), true);
   }
+
+  // 问清楚 AI 到底能不能用、为什么不能用
+  try {
+    const st = await api.aiStatus();
+    state.ai = { ok: !!st.ok, reason: st.reason || "unreachable" };
+    store.aiAvailable = state.ai.ok;
+    paintAiStatus();
+  } catch (_) { /* 拿不到就先用默认的 */ }
 
   renderLegend();
   await loadRange();
@@ -1067,7 +1158,7 @@ async function init() {
   renderCalendar();
 
   if (!store.aiAvailable) {
-    aiLog(`${t("ai_unavailable")}<br><span class="muted">${t("ai_hint")}</span>`, "system");
+    aiLog(`${t("ai_unavailable")}<br><span class="muted">${escapeHtml(aiReasonText(state.ai.reason))}</span>`, "system", "ai-note");
   } else {
     aiLog(`${t("ai_hint")}`, "system");
   }
@@ -1075,6 +1166,7 @@ async function init() {
   lastRevision = store.meta?.revision ?? -1;
   setInterval(pollSync, 8000);
   setInterval(pollFace, 5000);
+  setInterval(pollAi, 15000);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) pollSync();
   });
